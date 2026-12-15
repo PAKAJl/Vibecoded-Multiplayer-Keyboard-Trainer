@@ -1,4 +1,10 @@
-/* Keyboard Trainer — admin interface */
+/* Keyboard Trainer — admin interface (entry point) */
+import { store, api, formatDate } from '../public/common.js';
+import { escapeHtml, LANG_LABELS, LEVEL_LABELS } from '../public/lib/utils.mjs';
+import { initLocale, t } from '../public/lib/i18n.mjs';
+import { createFocusTrap, confirmDialog, alertDialog } from '../public/ui.js';
+import { createParticipantsTable } from './participantsTable.js';
+
 (() => {
   const $ = (id) => document.getElementById(id);
 
@@ -26,11 +32,11 @@
     $('admin-login-error').textContent = '';
     try {
       $('admin-login-btn').disabled = true;
-      const data = await KT.api('/api/admin/login', {
+      const data = await api('/api/admin/login', {
         method: 'POST',
         body: JSON.stringify({ password })
       });
-      KT.store.set('kt_admin_token', data.token);
+      store.set('kt_admin_token', data.token);
       enterDashboard();
     } catch (err) {
       $('admin-login-error').textContent = err.message;
@@ -43,7 +49,7 @@
   $('admin-password').addEventListener('keydown', (e) => e.key === 'Enter' && tryLogin());
 
   $('admin-logout-btn').addEventListener('click', () => {
-    KT.store.remove('kt_admin_token');
+    store.remove('kt_admin_token');
     show('login');
   });
 
@@ -60,9 +66,10 @@
 
   // ================= Settings =================
   const INDIVIDUAL_KEY = 'kt_show_individual';
+  const participantsTable = createParticipantsTable($('participants-body'));
 
   function showIndividual() {
-    return KT.store.get(INDIVIDUAL_KEY, true) !== false;
+    return store.get(INDIVIDUAL_KEY, true) !== false;
   }
 
   function enterSettings() {
@@ -74,12 +81,12 @@
     $('show-individual').checked = showIndividual();
     $('participants-card').classList.toggle('hidden', !showIndividual());
     if (!showIndividual()) {
-      $('participants-body').innerHTML = '';
+      participantsTable.clear();
     }
   }
 
   $('show-individual').addEventListener('change', (e) => {
-    KT.store.set(INDIVIDUAL_KEY, e.target.checked);
+    store.set(INDIVIDUAL_KEY, e.target.checked);
     applyIndividualVisibility();
   });
 
@@ -90,7 +97,7 @@
     refreshStats();
     // pick up current round state
     try {
-      const state = await KT.api('/api/rounds/current');
+      const state = await api('/api/rounds/current');
       renderRound(state);
     } catch {
       /* ignore */
@@ -99,7 +106,7 @@
 
   async function refreshStats() {
     try {
-      const s = await KT.api('/api/admin/stats');
+      const s = await api('/api/admin/stats');
       $('stat-students').textContent = s.students;
       $('stat-rounds').textContent = s.rounds;
       $('stat-chars').textContent = s.totalChars.toLocaleString('ru-RU');
@@ -107,7 +114,7 @@
       $('stat-accuracy').textContent = `${s.avgAccuracy}%`;
     } catch (err) {
       if (err.status === 401) {
-        KT.store.remove('kt_admin_token');
+        store.remove('kt_admin_token');
         show('login');
       }
     }
@@ -119,7 +126,7 @@
     $('start-round-btn').disabled = roundActive;
     $('finish-round-btn').disabled = !roundActive;
     $('round-status').textContent = roundActive
-      ? `Сессия идёт с ${KT.formatDate(state.startedAt)}`
+      ? `Сессия идёт с ${formatDate(state.startedAt)}`
       : 'Сессия не запущена';
     renderTotal(state ? state.totalChars : 0);
     renderParticipants(state ? state.participants : []);
@@ -136,64 +143,46 @@
   }
 
   function renderParticipants(list) {
-    const body = $('participants-body');
     if (!showIndividual()) {
-      body.innerHTML = '';
+      participantsTable.clear();
       return;
     }
-    if (!list || !list.length) {
-      body.innerHTML = '<tr><td colspan="6" class="muted">Пока никто не печатает…</td></tr>';
-      return;
-    }
-    body.innerHTML = list
-      .map(
-        (p, i) => `
-      <tr>
-        <td>${i + 1}</td>
-        <td><b>${escapeHtml(p.alias)}</b></td>
-        <td>${p.chars.toLocaleString('ru-RU')}</td>
-        <td>
-          <span class="share-bar" style="width:${Math.max(p.share, 1) * 2}px"></span>
-          ${p.share}%
-        </td>
-        <td>${p.cpm}</td>
-        <td>${p.accuracy}%</td>
-      </tr>`
-      )
-      .join('');
-  }
-
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    })[c]);
+    participantsTable.render(list);
   }
 
   $('start-round-btn').addEventListener('click', async () => {
     try {
-      const state = await KT.api('/api/rounds/start', { method: 'POST' });
+      const state = await api('/api/rounds/start', { method: 'POST' });
       lastTotal = 0;
       renderRound(state);
       refreshStats();
     } catch (err) {
-      alert(err.message);
+      await alertDialog({ message: err.message });
     }
   });
+
+  // ---- Finish modal (session label) ----
+  let finishTrap = null;
+
+  function closeFinishModal() {
+    $('finish-modal').classList.add('hidden');
+    if (finishTrap) {
+      finishTrap.release();
+      finishTrap = null;
+    }
+  }
 
   $('finish-round-btn').addEventListener('click', () => {
     $('finish-label').value = '';
     $('finish-error').textContent = '';
     $('finish-modal').classList.remove('hidden');
-    $('finish-label').focus();
+    finishTrap = createFocusTrap($('finish-modal').querySelector('.modal-card'), {
+      onEscape: closeFinishModal,
+      initialFocus: $('finish-label')
+    });
   });
 
-  $('finish-cancel-btn').addEventListener('click', () => {
-    $('finish-modal').classList.add('hidden');
-  });
+  $('finish-cancel-btn').addEventListener('click', closeFinishModal);
 
   $('finish-confirm-btn').addEventListener('click', async () => {
     const label = $('finish-label').value.trim();
@@ -202,11 +191,11 @@
       return;
     }
     try {
-      await KT.api('/api/rounds/finish', {
+      await api('/api/rounds/finish', {
         method: 'POST',
         body: JSON.stringify({ label })
       });
-      $('finish-modal').classList.add('hidden');
+      closeFinishModal();
       renderRound({ active: false, totalChars: lastTotal, participants: [] });
       refreshStats();
     } catch (err) {
@@ -223,7 +212,7 @@
     const body = $('archive-body');
     body.innerHTML = '<tr><td colspan="6" class="muted">Загрузка…</td></tr>';
     try {
-      const rows = await KT.api('/api/rounds/archive');
+      const rows = await api('/api/rounds/archive');
       if (!rows.length) {
         body.innerHTML = '<tr><td colspan="6" class="muted">Архив пуст — завершите первую сессию.</td></tr>';
         return;
@@ -233,7 +222,7 @@
           (r) => `
         <tr>
           <td><b>${escapeHtml(r.label)}</b></td>
-          <td>${KT.formatDate(r.finishedAt)}</td>
+          <td>${formatDate(r.finishedAt)}</td>
           <td>${(r.totalChars || 0).toLocaleString('ru-RU')}</td>
           <td>${r.participantsCount || 0}</td>
           <td>${r.avgCpm ?? (r.avgWpm ? r.avgWpm * 5 : 0)}</td>
@@ -258,20 +247,17 @@
     const body = $('texts-body');
     body.innerHTML = '<tr><td colspan="5" class="muted">Загрузка…</td></tr>';
     try {
-      textsCache = await KT.api('/api/admin/texts');
+      textsCache = await api('/api/admin/texts');
       renderTexts();
     } catch (err) {
       if (err.status === 401) {
-        KT.store.remove('kt_admin_token');
+        store.remove('kt_admin_token');
         show('login');
         return;
       }
       body.innerHTML = `<tr><td colspan="5" class="error">${escapeHtml(err.message)}</td></tr>`;
     }
   }
-
-  const LANG_LABELS = { ru: 'рус', en: 'eng' };
-  const LEVEL_LABELS = { easy: 'лёгкий', medium: 'средний', hard: 'сложный' };
 
   function renderTexts() {
     const body = $('texts-body');
@@ -302,20 +288,38 @@
     const editId = e.target.getAttribute('data-edit');
     const deleteId = e.target.getAttribute('data-delete');
     if (editId) {
-      const t = textsCache.find((x) => x._id === editId);
-      if (t) openTextModal(t);
+      const tItem = textsCache.find((x) => x._id === editId);
+      if (tItem) openTextModal(tItem);
     } else if (deleteId) {
-      const t = textsCache.find((x) => x._id === deleteId);
-      if (!t) return;
-      if (!confirm(`Удалить текст «${t.title}»?`)) return;
+      const tItem = textsCache.find((x) => x._id === deleteId);
+      if (!tItem) return;
+      const ok = await confirmDialog({
+        title: t('admin.deleteText.title'),
+        message: t('admin.deleteText.message', { title: tItem.title }),
+        confirmText: t('admin.deleteText.confirm'),
+        cancelText: t('common.cancel'),
+        danger: true
+      });
+      if (!ok) return;
       try {
-        await KT.api(`/api/admin/texts/${deleteId}`, { method: 'DELETE' });
+        await api(`/api/admin/texts/${deleteId}`, { method: 'DELETE' });
         await loadTexts();
       } catch (err) {
-        alert(err.message);
+        await alertDialog({ message: err.message });
       }
     }
   });
+
+  // ---- Text edit modal ----
+  let textTrap = null;
+
+  function closeTextModal() {
+    $('text-modal').classList.add('hidden');
+    if (textTrap) {
+      textTrap.release();
+      textTrap = null;
+    }
+  }
 
   function openTextModal(text) {
     $('text-error').textContent = '';
@@ -326,11 +330,14 @@
     $('text-level').value = text ? text.level : 'easy';
     $('text-content').value = text ? text.content : '';
     $('text-modal').classList.remove('hidden');
-    $('text-title').focus();
+    textTrap = createFocusTrap($('text-modal').querySelector('.modal-card'), {
+      onEscape: closeTextModal,
+      initialFocus: $('text-title')
+    });
   }
 
   $('texts-new-btn').addEventListener('click', () => openTextModal(null));
-  $('text-cancel-btn').addEventListener('click', () => $('text-modal').classList.add('hidden'));
+  $('text-cancel-btn').addEventListener('click', closeTextModal);
 
   $('text-save-btn').addEventListener('click', async () => {
     const id = $('text-id').value;
@@ -347,11 +354,11 @@
     try {
       $('text-save-btn').disabled = true;
       if (id) {
-        await KT.api(`/api/admin/texts/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await api(`/api/admin/texts/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
       } else {
-        await KT.api('/api/admin/texts', { method: 'POST', body: JSON.stringify(payload) });
+        await api('/api/admin/texts', { method: 'POST', body: JSON.stringify(payload) });
       }
-      $('text-modal').classList.add('hidden');
+      closeTextModal();
       await loadTexts();
     } catch (err) {
       $('text-error').textContent = err.message;
@@ -365,7 +372,7 @@
   });
 
   // ================= Realtime =================
-  const socket = io();
+  const socket = window.io();
 
   socket.on('texts:changed', () => {
     if (!screens.texts.classList.contains('hidden')) loadTexts();
@@ -402,7 +409,8 @@
   });
 
   // ================= Boot =================
-  if (KT.store.get('kt_admin_token')) {
+  initLocale();
+  if (store.get('kt_admin_token')) {
     enterDashboard();
   } else {
     show('login');

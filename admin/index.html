@@ -158,8 +158,8 @@
 
     <!-- Finish modal: session label -->
     <div id="finish-modal" class="modal hidden">
-      <div class="card modal-card">
-        <h3>Подпись сессии</h3>
+      <div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="finish-modal-title">
+        <h3 id="finish-modal-title">Подпись сессии</h3>
         <p class="muted">Например: «2Б, урок 3». Подпись обязательна — по ней сессия попадёт в архив.</p>
         <label class="field">
           <span>Название</span>
@@ -175,7 +175,7 @@
 
     <!-- Text edit modal -->
     <div id="text-modal" class="modal hidden">
-      <div class="card modal-card">
+      <div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
         <h3 id="text-modal-title">Новый текст</h3>
         <input id="text-id" type="hidden" />
         <label class="field">
@@ -214,7 +214,6 @@
   </div>
 
   <script src="/vendor/socket.io.min.js"></script>
-  <script src="/public/common.js"></script>
-  <script src="admin.js"></script>
+  <script type="module" src="admin.js"></script>
 </body>
 </html>

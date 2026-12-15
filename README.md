@@ -120,9 +120,12 @@ npm run test:watch  # тесты в watch-режиме
 ```
 server/          Express + Socket.IO, роуты, сервисы, менеджер раунда
 database/        подключение, seed, встроенные тексты
-admin/           интерфейс преподавателя
-user/            интерфейс ученика
-public/          общие стили/скрипты, локальный клиент Socket.IO
+admin/           интерфейс преподавателя: admin.js (вход), participantsTable.js
+user/            интерфейс ученика: user.js (вход), trainer.js, keyboard.js
+public/          общие стили, локальный клиент Socket.IO
+public/common.js общие store/api/formatDate (ES-модуль)
+public/ui.js     доступные модальные окна confirm/alert (focus trap, Esc)
+public/lib/      чистые ES-модули: utils.mjs, layout.mjs, i18n.mjs (используются браузером и тестами Node)
 Dockerfile       образ приложения (multi-stage, production)
 docker-compose.yml  приложение + MongoDB с volume
 ```
