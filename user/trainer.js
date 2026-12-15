@@ -9,6 +9,76 @@ import { createKeyboard } from './keyboard.js';
 const FLUSH_MS = 180;
 const LIVE_STATS_MS = 250;
 const LAYOUT_HINT_MS = 3000;
+const KB_PREF_KEY = 'kt_kb_visible';
+const BEST_KEY = 'kt_personal_bests';
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function readKbVisible() {
+  try {
+    return localStorage.getItem(KB_PREF_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writeKbVisible(visible) {
+  try {
+    localStorage.setItem(KB_PREF_KEY, String(visible));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function readBests() {
+  try {
+    const raw = localStorage.getItem(BEST_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeBests(map) {
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(map));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+// Smoothly counts a numeric element up to its final value (skipped for reduced motion).
+function countUp(el, target, format) {
+  const end = Number(target) || 0;
+  if (prefersReducedMotion() || end <= 0) {
+    el.textContent = format(end);
+    return;
+  }
+  const duration = 650;
+  const startTime = performance.now();
+  function tick(now) {
+    const p = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = format(end * eased);
+    if (p < 1) requestAnimationFrame(tick);
+    else el.textContent = format(end);
+  }
+  requestAnimationFrame(tick);
+}
+
+function formatClock(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export function createTrainer({
   socket,
@@ -29,13 +99,41 @@ export function createTrainer({
   const statCpm = $('stat-cpm');
   const statAccuracy = $('stat-accuracy');
   const statErrors = $('stat-errors');
+  const statProgress = $('stat-progress');
+  const statTime = $('stat-time');
+  const trainerTitle = $('trainer-title');
   const comboEl = $('combo');
   const resultCpm = $('result-cpm');
   const resultAccuracy = $('result-accuracy');
   const resultChars = $('result-chars');
   const resultTime = $('result-time');
+  const resultCombo = $('result-combo');
+  const resultRecord = $('result-record');
+  const resultRecordText = $('result-record-text');
+  const kbToggle = $('kb-toggle');
   const trainerScreen = $('screen-trainer');
   const keyboard = createKeyboard($('keyboard'));
+
+  // ---- On-screen keyboard visibility preference ----
+  let kbVisible = readKbVisible();
+  function applyKbVisibility() {
+    trainerScreen.classList.toggle('kb-hidden', !kbVisible);
+    if (kbToggle) {
+      kbToggle.setAttribute('aria-pressed', String(kbVisible));
+      kbToggle.textContent = kbVisible ? 'Скрыть клавиатуру' : 'Показать клавиатуру';
+    }
+  }
+  if (kbToggle) {
+    kbToggle.addEventListener('click', () => {
+      kbVisible = !kbVisible;
+      writeKbVisible(kbVisible);
+      applyKbVisibility();
+      requestAnimationFrame(centerTape);
+      // Keep typing focus off the button so Space/Enter don't re-toggle it.
+      kbToggle.blur();
+    });
+  }
+  applyKbVisibility();
 
   // ---- Trainer state ----
   let currentText = null;
@@ -112,16 +210,35 @@ export function createTrainer({
     keyboard.highlightChar(target[index]);
   }
 
+  // Centers the current character inside the single-line "tape" viewport.
+  function centerTape() {
+    if (finished || trainerScreen.classList.contains('hidden')) return;
+    const viewport = $('tape-viewport');
+    if (!viewport || !targetBox) return;
+    const el = charEl(index);
+    if (!el) {
+      targetBox.style.transform = 'translateX(0px)';
+      return;
+    }
+    const vpWidth = viewport.clientWidth;
+    const charLeft = el.offsetLeft;
+    const charWidth = el.offsetWidth;
+    const offset = vpWidth / 2 - (charLeft + charWidth / 2);
+    targetBox.style.transform = `translateX(${offset}px)`;
+  }
+
   function updateCursor() {
     targetBox.querySelectorAll('.current').forEach((el) => el.classList.remove('current'));
     const el = charEl(index);
     if (el && !finished) el.classList.add('current');
     updateKeyHint();
+    centerTape();
   }
 
   function updateProgress() {
     const pct = target.length ? (index / target.length) * 100 : 0;
     progressFill.style.width = `${pct}%`;
+    if (statProgress) statProgress.textContent = `${Math.round(pct)}%`;
   }
 
   function currentCpm() {
@@ -136,6 +253,9 @@ export function createTrainer({
     statCpm.textContent = currentCpm();
     statAccuracy.textContent = `${currentAccuracy()}%`;
     statErrors.textContent = errors;
+    if (statTime) {
+      statTime.textContent = formatClock(clock.isStarted ? clock.elapsedMs() : 0);
+    }
   }
 
   // ================= Live stats + pause =================
@@ -196,7 +316,8 @@ export function createTrainer({
       alias: user.alias,
       chars: pendingChars,
       cpm: currentCpm(),
-      accuracy: currentAccuracy()
+      accuracy: currentAccuracy(),
+      streak: combo
     });
     pendingChars = 0;
   }
@@ -325,14 +446,14 @@ export function createTrainer({
       el.classList.remove('bad');
       el.classList.add('ok');
     }
+    combo += 1;
+    if (combo > maxCombo) maxCombo = combo;
     if (!counted.has(index)) {
       counted.add(index);
       correctTotal += 1;
       pendingChars += 1;
       flushRoundBatch(); // throttled inside
     }
-    combo += 1;
-    if (combo > maxCombo) maxCombo = combo;
     renderCombo('pop');
     index += 1;
 
@@ -346,6 +467,7 @@ export function createTrainer({
   // ================= Lifecycle =================
   function start(text) {
     currentText = text;
+    if (trainerTitle) trainerTitle.textContent = text.title || 'Тренировка';
     target = text.content;
     index = 0;
     correctTotal = 0;
@@ -361,13 +483,22 @@ export function createTrainer({
     if (onAttemptStart) onAttemptStart();
     hideLayoutHint();
 
-    // render target as spans
+    // Render target as a single-line "tape": spaces and newlines get visible glyphs
     targetBox.innerHTML = '';
+    targetBox.style.transform = 'translateX(0px)';
     [...target].forEach((ch, i) => {
       const span = document.createElement('span');
       span.className = 'char';
       span.dataset.i = i;
-      span.textContent = ch;
+      if (ch === ' ') {
+        span.textContent = '·';
+        span.classList.add('space-char');
+      } else if (ch === '\n') {
+        span.textContent = '↵';
+        span.classList.add('nl-char');
+      } else {
+        span.textContent = ch;
+      }
       targetBox.appendChild(span);
     });
     keyboard.render(text.lang);
@@ -377,6 +508,13 @@ export function createTrainer({
     hidePauseOverlay();
 
     showScreen('trainer');
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => {
+      centerTape();
+      requestAnimationFrame(centerTape);
+    });
+    // Fonts may finish loading slightly after the first layout pass
+    setTimeout(centerTape, 120);
     document.addEventListener('keydown', onKey);
     startStatsTimer();
   }
@@ -426,9 +564,31 @@ export function createTrainer({
         });
     }
 
-    resultCpm.textContent = cpm;
-    resultAccuracy.textContent = `${accuracy}%`;
-    resultChars.textContent = correctTotal;
+    // Personal best per text (stored locally) → "new record" badge.
+    let isNewRecord = false;
+    if (currentText && currentText._id && cpm > 0) {
+      const bests = readBests();
+      const prevBest = Number(bests[currentText._id]) || 0;
+      if (prevBest > 0 && cpm > prevBest) {
+        isNewRecord = true;
+        bests[currentText._id] = cpm;
+        writeBests(bests);
+      } else if (!prevBest) {
+        bests[currentText._id] = cpm;
+        writeBests(bests);
+      }
+    }
+    if (resultRecord) {
+      resultRecord.classList.toggle('hidden', !isNewRecord);
+      if (isNewRecord && resultRecordText) {
+        resultRecordText.textContent = `Новый личный рекорд: ${cpm} симв/мин!`;
+      }
+    }
+
+    countUp(resultCpm, cpm, (v) => String(Math.round(v)));
+    countUp(resultAccuracy, accuracy, (v) => `${Math.round(v)}%`);
+    countUp(resultChars, correctTotal, (v) => String(Math.round(v)));
+    if (resultCombo) resultCombo.textContent = finalMaxCombo;
     resultTime.textContent = formatDuration(duration);
     showScreen('result');
   }
@@ -451,9 +611,25 @@ export function createTrainer({
     if (document.hidden) pauseByBlur();
   });
   focusHint.addEventListener('click', resumeFromPause);
+  focusHint.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      resumeFromPause();
+    }
+  });
   targetBox.addEventListener('click', () => {
     if (!clock.isPaused) hidePauseOverlay();
   });
+
+  // Keep the current character centered when the layout width changes
+  window.addEventListener('resize', () => {
+    if (!trainerScreen.classList.contains('hidden')) centerTape();
+  });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      if (!trainerScreen.classList.contains('hidden')) centerTape();
+    });
+  }
 
   return { start, finish, leave, requestFinish, requestLeave };
 }

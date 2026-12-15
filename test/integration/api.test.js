@@ -239,3 +239,110 @@ test('socket type events update the active round and use the identity from the s
     await finishRound(uniqueAlias('socket-round'));
   }
 });
+
+test('boss battle: admin configures a boss, typing deals damage and the archive keeps boss results', async () => {
+  const unauth = await api(srv.baseUrl, '/api/rounds/bosses');
+  assert.equal(unauth.status, 401);
+
+  const bosses = await api(srv.baseUrl, '/api/rounds/bosses', { token: adminToken });
+  assert.equal(bosses.status, 200);
+  assert.ok(bosses.data.some((b) => b.file === 'slime.svg'));
+
+  const invalidName = await api(srv.baseUrl, '/api/rounds/start', {
+    method: 'POST',
+    token: adminToken,
+    body: { boss: { name: '', image: 'slime.svg', maxHp: 1000, regen: 0 } }
+  });
+  assert.equal(invalidName.status, 400);
+
+  const invalidImage = await api(srv.baseUrl, '/api/rounds/start', {
+    method: 'POST',
+    token: adminToken,
+    body: { boss: { name: 'Слайм', image: '../server/app.js', maxHp: 1000, regen: 0 } }
+  });
+  assert.equal(invalidImage.status, 400);
+
+  const started = await api(srv.baseUrl, '/api/rounds/start', {
+    method: 'POST',
+    token: adminToken,
+    body: { boss: { name: 'Тестовый слайм', image: 'slime.svg', maxHp: 100000, regen: 0 } }
+  });
+  assert.equal(started.status, 200);
+  assert.equal(started.data.active, true);
+  assert.equal(started.data.boss.name, 'Тестовый слайм');
+  assert.equal(started.data.boss.image, '/public/bosses/slime.svg');
+  assert.equal(started.data.boss.hp, 100000);
+
+  const alias = uniqueAlias('BossAnn');
+  const login = await api(srv.baseUrl, '/api/users/login', {
+    method: 'POST',
+    body: { alias, code: 'boss-code' }
+  });
+  assert.equal(login.status, 200);
+
+  const socket = ioClient(srv.baseUrl, {
+    transports: ['websocket'],
+    forceNew: true,
+    auth: { token: login.data.token }
+  });
+  const hitEvents = [];
+  socket.on('boss:hit', (payload) => hitEvents.push(payload));
+  const label = uniqueAlias('boss-round');
+  try {
+    await waitForSocket(socket);
+    socket.emit('type', {
+      userId: 'spoofed-user-id',
+      alias: 'Spoofed Alias',
+      chars: 7,
+      cpm: 150,
+      accuracy: 96,
+      streak: 7
+    });
+
+    let state;
+    for (let i = 0; i < 40; i += 1) {
+      state = (await api(srv.baseUrl, '/api/rounds/current')).data;
+      if (state.totalChars === 7) break;
+      await sleep(25);
+    }
+    await sleep(100);
+    state = (await api(srv.baseUrl, '/api/rounds/current')).data;
+
+    assert.equal(state.active, true);
+    assert.equal(state.totalChars, 7);
+    assert.ok(state.totalDamage > 0);
+    assert.equal(state.totalDamage, Math.round((100000 - state.boss.hp) * 10) / 10);
+    assert.equal(state.participants.length, 1);
+    assert.equal(state.participants[0].userId, login.data.userId);
+    assert.equal(state.participants[0].alias, alias);
+    assert.equal(state.participants[0].damage, state.totalDamage);
+    assert.equal(state.participants[0].share, 100);
+    assert.ok(Array.isArray(state.participants[0].items));
+
+    assert.ok(hitEvents.length >= 1);
+    const hit = hitEvents[hitEvents.length - 1];
+    assert.equal(hit.userId, login.data.userId);
+    assert.equal(hit.alias, alias);
+    assert.ok(hit.damage > 0);
+    assert.equal(hit.defeated, false);
+  } finally {
+    socket.disconnect();
+  }
+
+  const finalState = (await api(srv.baseUrl, '/api/rounds/current')).data;
+  const finished = await finishRound(label);
+  assert.equal(finished.ok, true);
+  assert.equal(finished.saved.totalChars, 7);
+  assert.equal(finished.saved.totalDamage, finalState.totalDamage);
+  assert.equal(finished.saved.boss.name, 'Тестовый слайм');
+  assert.equal(finished.saved.boss.defeated, false);
+  assert.equal(finished.saved.participants[0].alias, alias);
+  assert.equal(finished.saved.participants[0].damage, finalState.totalDamage);
+
+  const archive = await api(srv.baseUrl, '/api/rounds/archive', { token: adminToken });
+  assert.equal(archive.status, 200);
+  const saved = archive.data.find((r) => r.label === label);
+  assert.ok(saved);
+  assert.equal(saved.boss.name, 'Тестовый слайм');
+  assert.equal(saved.totalDamage, finalState.totalDamage);
+});

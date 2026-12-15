@@ -12,7 +12,13 @@ const userSchema = new mongoose.Schema(
       bestCpm: { type: Number, default: 0 },
       bestCombo: { type: Number, default: 0 },
       streakDays: { type: Number, default: 0 },
-      lastPracticeDate: { type: String, default: '' } // YYYY-MM-DD (server local date)
+      lastPracticeDate: { type: String, default: '' }, // YYYY-MM-DD (server local date)
+      totalErrors: { type: Number, default: 0 },
+      totalDuration: { type: Number, default: 0 },
+      completedAttempts: { type: Number, default: 0 },
+      accuracySum: { type: Number, default: 0 },
+      cpmSum: { type: Number, default: 0 },
+      bestCompletedAccuracy: { type: Number, default: 0 }
     }
   },
   { versionKey: false }

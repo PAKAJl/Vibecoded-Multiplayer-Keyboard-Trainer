@@ -23,6 +23,14 @@ const typeEventSchema = z.object({
     .min(0, 'accuracy must be between 0 and 100')
     .max(100, 'accuracy must be between 0 and 100')
     .optional()
+    .default(0),
+  // Current combo streak — used for boss damage calculation.
+  streak: z
+    .number({ invalid_type_error: 'streak must be a number' })
+    .int('streak must be an integer')
+    .min(0, 'streak must be between 0 and 100000')
+    .max(100000, 'streak must be between 0 and 100000')
+    .optional()
     .default(0)
 });
 

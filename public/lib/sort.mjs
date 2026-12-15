@@ -1,6 +1,6 @@
 // Pure sorting helpers for the admin participants table.
 
-export const SORT_KEYS = ['alias', 'chars', 'share', 'cpm', 'accuracy'];
+export const SORT_KEYS = ['alias', 'chars', 'damage', 'crits', 'share', 'cpm', 'accuracy'];
 export const DEFAULT_SORT = Object.freeze({ key: 'chars', dir: 'desc' });
 
 const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });

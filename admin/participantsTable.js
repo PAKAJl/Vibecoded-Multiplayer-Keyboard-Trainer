@@ -26,6 +26,9 @@ function createRow(participant) {
 
   const charsCell = document.createElement('td');
 
+  const damageCell = document.createElement('td');
+  const critsCell = document.createElement('td');
+
   const shareCell = document.createElement('td');
   const shareBar = document.createElement('span');
   shareBar.className = 'share-bar';
@@ -40,15 +43,33 @@ function createRow(participant) {
   tr.appendChild(rankCell);
   tr.appendChild(aliasCell);
   tr.appendChild(charsCell);
+  tr.appendChild(damageCell);
+  tr.appendChild(critsCell);
   tr.appendChild(shareCell);
   tr.appendChild(cpmCell);
   tr.appendChild(accuracyCell);
 
   return {
     el: tr,
-    cells: { rank: rankCell, alias: aliasBold, chars: charsCell, shareBar, shareText, cpm: cpmCell, accuracy: accuracyCell },
+    cells: {
+      rank: rankCell,
+      alias: aliasBold,
+      chars: charsCell,
+      damage: damageCell,
+      crits: critsCell,
+      shareBar,
+      shareText,
+      cpm: cpmCell,
+      accuracy: accuracyCell
+    },
     prev: {}
   };
+}
+
+function formatDamage(value) {
+  const num = Number(value) || 0;
+  if (Math.abs(num - Math.round(num)) < 0.05) return Math.round(num).toLocaleString('ru-RU');
+  return num.toLocaleString('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
 function updateRow(row, participant, rank) {
@@ -56,14 +77,21 @@ function updateRow(row, participant, rank) {
     rank: String(rank),
     alias: String(participant.alias == null ? '' : participant.alias),
     chars: (Number(participant.chars) || 0).toLocaleString('ru-RU'),
+    damage: formatDamage(participant.damage),
+    crits: String(Number(participant.crits) || 0),
     share: Number(participant.share) || 0,
     cpm: String(Number(participant.cpm) || 0),
     accuracy: String(Number(participant.accuracy) || 0)
   };
 
-  if (row.prev.rank !== next.rank) row.cells.rank.textContent = next.rank;
+  if (row.prev.rank !== next.rank) {
+    row.cells.rank.textContent = next.rank;
+    row.el.dataset.rank = next.rank;
+  }
   if (row.prev.alias !== next.alias) row.cells.alias.textContent = next.alias;
   if (row.prev.chars !== next.chars) row.cells.chars.textContent = next.chars;
+  if (row.prev.damage !== next.damage) row.cells.damage.textContent = next.damage;
+  if (row.prev.crits !== next.crits) row.cells.crits.textContent = next.crits;
   if (row.prev.share !== next.share) {
     row.cells.shareBar.style.width = `${Math.max(next.share, 1) * 2}px`;
     row.cells.shareText.textContent = `${next.share}%`;
@@ -119,7 +147,7 @@ export function createParticipantsTable({ tbody, table }) {
     emptyRow = document.createElement('tr');
     emptyRow.className = 'empty-row';
     const td = document.createElement('td');
-    td.colSpan = 6;
+    td.colSpan = 8;
     td.className = 'muted';
     td.textContent = EMPTY_TEXT;
     emptyRow.appendChild(td);

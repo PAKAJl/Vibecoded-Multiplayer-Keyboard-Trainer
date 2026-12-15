@@ -8,6 +8,15 @@ const roundSchema = new mongoose.Schema(
     startedAt: { type: Date, required: true },
     finishedAt: { type: Date, default: Date.now },
     totalChars: { type: Number, default: 0 },
+    totalDamage: { type: Number, default: 0 },
+    boss: {
+      name: { type: String },
+      image: { type: String },
+      maxHp: { type: Number },
+      hp: { type: Number },
+      regen: { type: Number },
+      defeated: { type: Boolean, default: false }
+    },
     participantsCount: { type: Number, default: 0 },
     avgCpm: { type: Number, default: 0 },
     avgAccuracy: { type: Number, default: 0 },
@@ -16,8 +25,11 @@ const roundSchema = new mongoose.Schema(
         alias: { type: String, required: true },
         userId: { type: String, required: true },
         chars: { type: Number, default: 0 },
+        damage: { type: Number, default: 0 },
         cpm: { type: Number, default: 0 },
         accuracy: { type: Number, default: 0 },
+        crits: { type: Number, default: 0 },
+        itemsCount: { type: Number, default: 0 },
         share: { type: Number, default: 0 }
       }
     ]

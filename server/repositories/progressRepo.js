@@ -3,6 +3,7 @@
 const mongoose = require('mongoose');
 const Result = require('../models/Result');
 const UserAchievement = require('../models/UserAchievement');
+const UserQuest = require('../models/UserQuest');
 const User = require('../models/User');
 const { isConnected } = require('../database/config');
 
@@ -10,6 +11,7 @@ function createMemoryProgressRepo() {
   let seq = 0;
   const results = [];
   const achievements = new Map(); // `${userId}|${achievementId}` -> record
+  const quests = new Map(); // `${userId}|${questId}` -> record
   const userStats = new Map(); // userId -> stats
 
   return {
@@ -45,6 +47,22 @@ function createMemoryProgressRepo() {
       }
       const record = achievements.get(key);
       return { achievementId: record.achievementId, unlockedAt: record.unlockedAt };
+    },
+
+    async getQuests(userId) {
+      return [...quests.values()]
+        .filter((q) => q.userId === userId)
+        .sort((a, b) => new Date(a.completedAt) - new Date(b.completedAt))
+        .map((q) => ({ questId: q.questId, completedAt: q.completedAt }));
+    },
+
+    async completeQuest(userId, questId, when = new Date()) {
+      const key = `${userId}|${questId}`;
+      if (!quests.has(key)) {
+        quests.set(key, { userId, questId, completedAt: when });
+      }
+      const record = quests.get(key);
+      return { questId: record.questId, completedAt: record.completedAt };
     },
 
     async getUserStats(userId) {
@@ -99,6 +117,28 @@ function createMongoProgressRepo() {
       }
     },
 
+    async getQuests(userId) {
+      const docs = await UserQuest.find({ userId }).sort({ completedAt: 1 }).lean();
+      return docs.map((d) => ({ questId: d.questId, completedAt: d.completedAt }));
+    },
+
+    async completeQuest(userId, questId, when = new Date()) {
+      try {
+        const doc = await UserQuest.findOneAndUpdate(
+          { userId, questId },
+          { $setOnInsert: { completedAt: when } },
+          { upsert: true, new: true }
+        ).lean();
+        return { questId: doc.questId, completedAt: doc.completedAt };
+      } catch (err) {
+        if (err && err.code === 11000) {
+          const existing = await UserQuest.findOne({ userId, questId }).lean();
+          if (existing) return { questId: existing.questId, completedAt: existing.completedAt };
+        }
+        throw err;
+      }
+    },
+
     async getUserStats(userId) {
       if (!mongoose.isValidObjectId(userId)) return {};
       const user = await User.findById(userId).lean();
@@ -128,6 +168,8 @@ module.exports = {
   listResults: (userId, options) => activeRepo().listResults(userId, options),
   getAchievements: (userId) => activeRepo().getAchievements(userId),
   unlockAchievement: (userId, achievementId, when) => activeRepo().unlockAchievement(userId, achievementId, when),
+  getQuests: (userId) => activeRepo().getQuests(userId),
+  completeQuest: (userId, questId, when) => activeRepo().completeQuest(userId, questId, when),
   getUserStats: (userId) => activeRepo().getUserStats(userId),
   updateUserStats: (userId, stats) => activeRepo().updateUserStats(userId, stats)
 };

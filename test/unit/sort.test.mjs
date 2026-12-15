@@ -17,7 +17,7 @@ const ids = (list) => list.map((p) => p.userId);
 
 test('default sort is chars descending', () => {
   assert.deepEqual(DEFAULT_SORT, { key: 'chars', dir: 'desc' });
-  assert.deepEqual(SORT_KEYS, ['alias', 'chars', 'share', 'cpm', 'accuracy']);
+  assert.deepEqual(SORT_KEYS, ['alias', 'chars', 'damage', 'crits', 'share', 'cpm', 'accuracy']);
   assert.deepEqual(ids(sortParticipants(sample)), ['2', '1', '3']);
   assert.deepEqual(ids(sortParticipants(sample, DEFAULT_SORT)), ['2', '1', '3']);
 });

@@ -38,7 +38,13 @@ test('normalizeStats fills defaults and coerces values', () => {
     bestCpm: 0,
     bestCombo: 0,
     streakDays: 0,
-    lastPracticeDate: ''
+    lastPracticeDate: '',
+    totalErrors: 0,
+    totalDuration: 0,
+    completedAttempts: 0,
+    accuracySum: 0,
+    cpmSum: 0,
+    bestCompletedAccuracy: 0
   });
   assert.deepEqual(normalizeStats(undefined), DEFAULT_STATS);
   assert.deepEqual(normalizeStats({ attempts: '3', totalChars: '50', bestCpm: '80' }), {
@@ -47,7 +53,13 @@ test('normalizeStats fills defaults and coerces values', () => {
     bestCpm: 80,
     bestCombo: 0,
     streakDays: 0,
-    lastPracticeDate: ''
+    lastPracticeDate: '',
+    totalErrors: 0,
+    totalDuration: 0,
+    completedAttempts: 0,
+    accuracySum: 0,
+    cpmSum: 0,
+    bestCompletedAccuracy: 0
   });
   assert.equal(normalizeStats({ lastPracticeDate: 123 }).lastPracticeDate, '');
 });
@@ -73,7 +85,13 @@ test('recordAttempt saves the result and unlocks attempt-based achievements', as
     bestCpm: 120,
     bestCombo: 2,
     streakDays: 1,
-    lastPracticeDate: '2026-03-10'
+    lastPracticeDate: '2026-03-10',
+    totalErrors: 1,
+    totalDuration: 10,
+    completedAttempts: 0,
+    accuracySum: 95,
+    cpmSum: 120,
+    bestCompletedAccuracy: 0
   });
 
   const stored = await repo.listResults('u1');
@@ -102,7 +120,13 @@ test('second attempt on the same day keeps the streak, bests and does not duplic
     bestCpm: 120,
     bestCombo: 2,
     streakDays: 1,
-    lastPracticeDate: '2026-03-10'
+    lastPracticeDate: '2026-03-10',
+    totalErrors: 2,
+    totalDuration: 20,
+    completedAttempts: 0,
+    accuracySum: 175,
+    cpmSum: 200,
+    bestCompletedAccuracy: 0
   });
 });
 
@@ -121,7 +145,16 @@ test('streak grows on consecutive days and unlocks streak3 on the third day', as
   const day3 = await service.recordAttempt({ ...baseAttempt, typedChars: 1, maxCombo: 0 });
   assert.equal(day3.stats.streakDays, 3);
   assert.equal(day3.stats.lastPracticeDate, '2026-03-12');
-  assert.deepEqual(day3.unlocked.map((u) => u.id), ['streak3']);
+  assert.deepEqual(day3.unlocked.map((u) => u.id), [
+    'streak3',
+    'quest-first-steps',
+    'quest-streak'
+  ]);
+  assert.deepEqual(day3.newlyCompletedQuests.map((q) => q.id), [
+    'first-steps',
+    'three-day-streak'
+  ]);
+  assert.equal(day3.buffs.active.length, 2);
 
   // Same day again: streak is unchanged and streak3 is not reported twice
   advanceDays(0);
@@ -163,7 +196,19 @@ test('bestCpm/bestCombo only grow and lifetime totals accumulate', async () => {
     'double',
     'flawless',
     'balance',
-    'the-end'
+    'the-end',
+    'fast-fingers',
+    'turbo',
+    'lightning',
+    'precise',
+    'quest-combo',
+    'quest-accuracy',
+    'quest-speed'
+  ]);
+  assert.deepEqual(big.newlyCompletedQuests.map((q) => q.id), [
+    'combo-master',
+    'precision',
+    'speed-run'
   ]);
   assert.equal(big.stats.bestCpm, 300);
   assert.equal(big.stats.bestCombo, 25);
@@ -187,7 +232,11 @@ test('different students are isolated (results, stats, achievements)', async () 
   await service.recordAttempt({ ...baseAttempt, userId: 'a' });
 
   const bSummary = await service.getSummary('b');
-  assert.deepEqual(bSummary, { stats: DEFAULT_STATS, achievements: [] });
+  assert.deepEqual(bSummary.stats, DEFAULT_STATS);
+  assert.deepEqual(bSummary.achievements, []);
+  assert.equal(bSummary.quests.length, 6);
+  assert.ok(bSummary.quests.every((q) => !q.done && q.progress === 0));
+  assert.equal(bSummary.buffs.active.length, 0);
   assert.deepEqual((await service.getHistory('b')).items, []);
 
   const bResult = await service.recordAttempt({ ...baseAttempt, userId: 'b', typedChars: 1, maxCombo: 0 });
@@ -203,10 +252,12 @@ test('different students are isolated (results, stats, achievements)', async () 
 
 test('getSummary returns normalized stats and all unlocked achievements for unknown users', async () => {
   const { service } = makeService();
-  assert.deepEqual(await service.getSummary('nobody'), {
-    stats: DEFAULT_STATS,
-    achievements: []
-  });
+  const unknown = await service.getSummary('nobody');
+  assert.deepEqual(unknown.stats, DEFAULT_STATS);
+  assert.deepEqual(unknown.achievements, []);
+  assert.equal(unknown.quests.length, 6);
+  assert.equal(unknown.buffs.all.length, 6);
+  assert.equal(unknown.buffs.active.length, 0);
 
   await service.recordAttempt(baseAttempt);
   const summary = await service.getSummary('u1');

@@ -176,7 +176,7 @@ test('resultSchema validates maxCombo and completed', () => {
   assert.equal(resultSchema.safeParse({ userId: 'u1', maxCombo: 1.5 }).success, false);
   assert.equal(resultSchema.safeParse({ userId: 'u1', maxCombo: 'many' }).success, false);
 
-  assert.equal(resultSchema.parse({ userId: 'u1', completed: 'yes' }).completed, false);
+  assert.throws(() => resultSchema.parse({ userId: 'u1', completed: 'yes' }));
   assert.equal(resultSchema.safeParse({ userId: 'u1', completed: 'yes' }).success, false);
   assert.equal(resultSchema.safeParse({ userId: 'u1', completed: 1 }).success, false);
   assert.equal(resultSchema.parse({ userId: 'u1', completed: true }).completed, true);
@@ -266,10 +266,16 @@ test('typeEventSchema accepts a valid payload, strips unknown fields and applies
     accuracy: 98.2,
     injected: 'ignored'
   });
-  assert.deepEqual(full, { userId: 'u1', alias: 'Ann', chars: 12, cpm: 123.6, accuracy: 98.2 });
+  assert.deepEqual(full, { userId: 'u1', alias: 'Ann', chars: 12, cpm: 123.6, accuracy: 98.2, streak: 0 });
 
   const minimal = typeEventSchema.parse({ userId: 'u1', chars: 1 });
-  assert.deepEqual(minimal, { userId: 'u1', alias: '', chars: 1, cpm: 0, accuracy: 0 });
+  assert.deepEqual(minimal, { userId: 'u1', alias: '', chars: 1, cpm: 0, accuracy: 0, streak: 0 });
+
+  const withStreak = typeEventSchema.parse({ userId: 'u1', chars: 3, streak: 12 });
+  assert.equal(withStreak.streak, 12);
+  assert.equal(typeEventSchema.safeParse({ userId: 'u1', chars: 1, streak: -1 }).success, false);
+  assert.equal(typeEventSchema.safeParse({ userId: 'u1', chars: 1, streak: 1.5 }).success, false);
+  assert.equal(typeEventSchema.safeParse({ userId: 'u1', chars: 1, streak: 100001 }).success, false);
 });
 
 test('typeEventSchema rejects oversized, malformed and out-of-range payloads', () => {

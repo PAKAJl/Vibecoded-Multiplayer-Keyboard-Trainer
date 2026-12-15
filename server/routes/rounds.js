@@ -1,17 +1,29 @@
 const express = require('express');
 const { verifyAdmin } = require('../middleware/auth');
 const { AppError, asyncHandler } = require('../middleware/errors');
-const { validateBody, roundFinishSchema } = require('../validation/http');
+const { validateBody, roundFinishSchema, roundStartSchema } = require('../validation/http');
 const roundService = require('../services/roundService');
+const RoundManager = require('../rounds');
 
 // roundManager is injected from app.js
 function createRoundsRouter(roundManager) {
   const router = express.Router();
 
-  // POST /api/rounds/start — begin a new session (admin)
-  router.post('/start', verifyAdmin, (req, res) => {
-    res.json(roundManager.start());
+  // GET /api/rounds/bosses — available boss images from public/bosses (admin)
+  router.get('/bosses', verifyAdmin, (req, res) => {
+    res.json(RoundManager.listBossImages());
   });
+
+  // POST /api/rounds/start { boss? } — begin a new session (admin).
+  // Without `boss` starts a classic session (chars/speed only); with `boss` — a boss battle.
+  router.post(
+    '/start',
+    verifyAdmin,
+    validateBody(roundStartSchema),
+    asyncHandler(async (req, res) => {
+      res.json(roundManager.start(req.body.boss));
+    })
+  );
 
   // POST /api/rounds/finish { label } — finish + autosave snapshot (admin)
   router.post(

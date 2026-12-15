@@ -3,7 +3,17 @@ import { store, api } from '../public/common.js';
 import { escapeHtml, LEVEL_LABELS, LANG_LABELS } from '../public/lib/utils.mjs';
 import { initLocale } from '../public/lib/i18n.mjs';
 import { TOTAL_ACHIEVEMENTS, achievementMeta, sortAchievementIds } from '../public/lib/achievements.mjs';
+import { initTheme } from '../public/lib/theme.mjs';
+import {
+  filterTexts,
+  estimateSeconds,
+  formatEstimate,
+  countChars
+} from '../public/lib/texts.mjs';
 import { createTrainer } from './trainer.js';
+import { createBattleUi } from './battle.js';
+import { createAccountView } from './account.js';
+import { initVersionBadge } from '../public/lib/version.mjs';
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -12,6 +22,7 @@ import { createTrainer } from './trainer.js';
     login: $('screen-login'),
     texts: $('screen-texts'),
     trainer: $('screen-trainer'),
+    account: $('screen-account'),
     result: $('screen-result')
   };
 
@@ -22,8 +33,9 @@ import { createTrainer } from './trainer.js';
     user = null;
   }
   let texts = [];
+  let textsLoaded = false;
   let currentText = null;
-  let roundActive = false;
+  const textFilters = { search: '', lang: 'all', level: 'all' };
 
   // ---- Socket ----
   const socket = window.io({ auth: user && user.token ? { token: user.token } : {} });
@@ -98,12 +110,14 @@ import { createTrainer } from './trainer.js';
     show('login');
   }
 
-  $('logout-btn').addEventListener('click', () => {
+  function logout() {
     store.remove('kt_user');
     user = null;
     connectSocket();
     show('login');
-  });
+  }
+
+  $('logout-btn').addEventListener('click', logout);
 
   // ================= Texts =================
   async function loadProgressSummary() {
@@ -119,7 +133,9 @@ import { createTrainer } from './trainer.js';
       const earned = Array.isArray(summary && summary.achievements) ? summary.achievements.length : 0;
       const streak = Number(stats.streakDays) || 0;
       const totalChars = Number(stats.totalChars) || 0;
-      el.textContent = `Достижения ${earned}/${TOTAL_ACHIEVEMENTS} · Серия ${streak} дн. · Всего символов ${totalChars.toLocaleString('ru-RU')}`;
+      $('summary-ach').textContent = `${earned}/${TOTAL_ACHIEVEMENTS}`;
+      $('summary-streak').textContent = streak;
+      $('summary-chars').textContent = totalChars.toLocaleString('ru-RU');
       el.classList.remove('hidden');
     } catch (err) {
       el.classList.add('hidden');
@@ -127,45 +143,139 @@ import { createTrainer } from './trainer.js';
     }
   }
 
-  async function enterTexts() {
-    show('texts');
-    $('texts-alias').textContent = user.alias;
-    loadProgressSummary();
-    if (!texts.length) {
-      try {
-        texts = await api('/api/texts');
-      } catch (err) {
-        texts = [];
-        console.error(err);
-      }
-    }
+  function renderAvatar() {
+    const avatar = $('texts-avatar');
+    if (avatar) avatar.textContent = (user.alias || '?').trim().charAt(0) || '?';
+  }
+
+  function showTextSkeletons() {
     const grid = $('texts-list');
     grid.innerHTML = '';
-    texts.forEach((t) => {
+    for (let i = 0; i < 6; i += 1) {
       const card = document.createElement('div');
+      card.className = 'text-card skeleton-card skeleton';
+      grid.appendChild(card);
+    }
+  }
+
+  function syncFilterChips(attr, activeValue) {
+    document.querySelectorAll(`[data-filter-${attr}]`).forEach((btn) => {
+      const active = btn.dataset[`filter${attr[0].toUpperCase()}${attr.slice(1)}`] === activeValue;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function renderTexts() {
+    const grid = $('texts-list');
+    const empty = $('texts-empty');
+    const list = filterTexts(texts, textFilters);
+    const count = $('texts-count');
+    if (count) {
+      count.textContent = texts.length
+        ? `Показано ${list.length} из ${texts.length}`
+        : '';
+    }
+    grid.innerHTML = '';
+    const isEmpty = list.length === 0;
+    empty.classList.toggle('hidden', !isEmpty);
+    if (isEmpty) {
+      const hasTexts = texts.length > 0;
+      empty.querySelector('h3').textContent = hasTexts
+        ? 'Ничего не нашлось'
+        : 'Текстов пока нет';
+      empty.querySelector('p').textContent = hasTexts
+        ? 'Попробуйте изменить запрос или сбросить фильтры.'
+        : 'Преподаватель скоро добавит тексты — загляните чуть позже.';
+      $('texts-reset-filters').classList.toggle('hidden', !hasTexts);
+      return;
+    }
+    list.forEach((t) => {
+      const card = document.createElement('button');
+      card.type = 'button';
       card.className = 'text-card';
+      const chars = countChars(t.content);
+      const estimate = formatEstimate(estimateSeconds(t.content));
       card.innerHTML = `
-        <div class="badges">
-          <span class="badge ${t.lang}">${LANG_LABELS[t.lang] || t.lang}</span>
-          <span class="badge ${t.level}">${LEVEL_LABELS[t.level] || t.level}</span>
+        <div class="text-card-top">
+          <div class="badges">
+            <span class="badge ${t.lang}">${LANG_LABELS[t.lang] || t.lang}</span>
+            <span class="badge ${t.level}">${LEVEL_LABELS[t.level] || t.level}</span>
+          </div>
+          <span class="text-card-meta">${chars} симв. · ${estimate}</span>
         </div>
         <h3>${escapeHtml(t.title)}</h3>
-        <p>${escapeHtml(t.content)}</p>`;
+        <p>${escapeHtml(t.content)}</p>
+        <span class="text-card-cta">Начать тренировку</span>`;
       card.addEventListener('click', () => startTrainer(t));
       grid.appendChild(card);
     });
   }
 
+  function bindFilters() {
+    const search = $('text-search');
+    if (search) {
+      search.addEventListener('input', () => {
+        textFilters.search = search.value;
+        renderTexts();
+      });
+    }
+    for (const [attr, key] of [
+      ['lang', 'lang'],
+      ['level', 'level']
+    ]) {
+      document.querySelectorAll(`[data-filter-${attr}]`).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const value = btn.dataset[`filter${attr[0].toUpperCase()}${attr.slice(1)}`];
+          textFilters[key] = value;
+          syncFilterChips(attr, value);
+          renderTexts();
+        });
+      });
+    }
+    const reset = $('texts-reset-filters');
+    if (reset) {
+      reset.addEventListener('click', () => {
+        textFilters.search = '';
+        textFilters.lang = 'all';
+        textFilters.level = 'all';
+        if (search) search.value = '';
+        syncFilterChips('lang', 'all');
+        syncFilterChips('level', 'all');
+        renderTexts();
+      });
+    }
+  }
+
+  async function enterTexts() {
+    show('texts');
+    $('texts-alias').textContent = user.alias;
+    renderAvatar();
+    loadProgressSummary();
+    if (!textsLoaded) {
+      showTextSkeletons();
+      try {
+        texts = await api('/api/texts');
+        textsLoaded = true;
+      } catch (err) {
+        texts = [];
+        console.error(err);
+      }
+    }
+    renderTexts();
+  }
+
   // ================= Achievements UI (rules live on the server) =================
-  function showToast(meta) {
+  function showToast(meta, kind = 'Достижение') {
     const box = $('ach-toasts');
     if (!box) return;
     while (box.children.length >= 4) box.firstElementChild.remove(); // cap the stack
     const el = document.createElement('div');
     el.className = 'ach-toast';
     el.innerHTML =
-      '<span class="toast-icon"></span><div class="toast-body"><span class="toast-label">Достижение</span><b></b><span class="toast-desc"></span></div>';
-    el.querySelector('.toast-icon').textContent = meta.icon;
+      '<span class="toast-icon"></span><div class="toast-body"><span class="toast-label"></span><b></b><span class="toast-desc"></span></div>';
+    el.querySelector('.toast-icon').textContent = meta.icon || '✨';
+    el.querySelector('.toast-label').textContent = kind;
     el.querySelector('b').textContent = meta.title;
     el.querySelector('.toast-desc').textContent = meta.desc;
     box.appendChild(el);
@@ -212,6 +322,17 @@ import { createTrainer } from './trainer.js';
       typeof item === 'string' ? item : item && item.id
     );
     renderResultAchievements(all, newlyIds);
+    for (const quest of Array.isArray(res.newlyCompletedQuests) ? res.newlyCompletedQuests : []) {
+      const buff = quest.reward && quest.reward.buff;
+      showToast(
+        {
+          icon: quest.icon || '🧭',
+          title: quest.title,
+          desc: buff ? `Награда: ${buff.title} — ${buff.desc}` : 'Награда получена'
+        },
+        'Квест выполнен'
+      );
+    }
   }
 
   // ================= Trainer =================
@@ -242,47 +363,33 @@ import { createTrainer } from './trainer.js';
   });
   $('back-btn').addEventListener('click', () => trainer.requestLeave());
 
-  // ================= Round state =================
-  function renderRoundBar(state) {
-    roundActive = Boolean(state && state.active);
-    const total = state ? state.totalChars : 0;
-    let share = 0;
-    if (state && user) {
-      const me = (state.participants || []).find((p) => p.userId === user.userId);
-      if (me) share = me.share;
-    }
-    for (const [barId, totalId, shareId] of [
-      ['round-bar', 'round-total', 'round-my-share'],
-      ['trainer-round', 'trainer-round-total', 'trainer-round-share']
-    ]) {
-      const bar = $(barId);
-      if (!roundActive) {
-        bar.classList.add('hidden');
-      } else {
-        bar.classList.remove('hidden');
-        $(totalId).textContent = total.toLocaleString('ru-RU');
-        $(shareId).textContent = `${share}%`;
-      }
-    }
-  }
-
-  socket.on('round:state', renderRoundBar);
-  socket.on('round:started', () => renderRoundBar({ active: true, totalChars: 0, participants: [] }));
-  socket.on('tick', (state) => {
-    // keep total/share fresh; participants share is computed server-side
-    renderRoundBar(state);
+  // ================= Account page =================
+  const account = createAccountView({
+    api,
+    getUser: () => user,
+    showScreen: show,
+    onBack: () => enterTexts(),
+    onLogout: logout,
+    onUnauthorized: handleUnauthorized
   });
-  socket.on('round:finished', () => renderRoundBar({ active: false }));
+  account.bind();
+
+  // ================= Round / boss battle state =================
+  const battle = createBattleUi({ socket, getUser: () => user, screens });
+  battle.init();
 
   // admin changed the text list → refresh for students on the selection screen
   socket.on('texts:changed', () => {
     if (!screens.texts.classList.contains('hidden')) {
-      texts = [];
+      textsLoaded = false;
       enterTexts();
     }
   });
 
   // ================= Boot =================
+  initTheme();
   initLocale();
+  initVersionBadge();
+  bindFilters();
   initLogin();
 })();

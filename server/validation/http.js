@@ -61,6 +61,51 @@ const roundFinishSchema = z.object({
   })
 });
 
+function optionalNumberLike(value) {
+  if (value === undefined || value === null || value === '') return value;
+  if (typeof value === 'string' && Number.isFinite(Number(value))) return Number(value);
+  return value;
+}
+
+const bossConfigSchema = z.object({
+  name: trimmedString({
+    min: 1,
+    max: 40,
+    requiredMessage: 'Укажите имя босса',
+    maxMessage: 'Имя босса слишком длинное (макс. 40)'
+  }),
+  image: trimmedString({
+    min: 1,
+    max: 200,
+    requiredMessage: 'Выберите картинку босса из списка',
+    maxMessage: 'Выберите картинку босса из списка'
+  }),
+  maxHp: z.preprocess(
+    optionalNumberLike,
+    z
+      .number({ invalid_type_error: 'Здоровье босса должно быть больше 0' })
+      .finite('Здоровье босса должно быть больше 0')
+      .positive('Здоровье босса должно быть больше 0')
+      .max(100000000, 'Слишком большое здоровье босса')
+  ),
+  regen: z
+    .preprocess(
+      optionalNumberLike,
+      z
+        .number({ invalid_type_error: 'Регенерация не может быть отрицательной' })
+        .finite('Регенерация не может быть отрицательной')
+        .min(0, 'Регенерация не может быть отрицательной')
+        .max(1000000, 'Слишком большая регенерация')
+    )
+    .optional()
+    .default(0)
+});
+
+// POST /api/rounds/start — boss config is optional (no boss => classic session)
+const roundStartSchema = z.object({
+  boss: bossConfigSchema.optional()
+});
+
 const textSchema = z.object({
   title: trimmedString({
     min: 1,
@@ -165,6 +210,8 @@ module.exports = {
   userLoginSchema,
   adminLoginSchema,
   roundFinishSchema,
+  bossConfigSchema,
+  roundStartSchema,
   textSchema,
   resultSchema,
   historyQuerySchema,

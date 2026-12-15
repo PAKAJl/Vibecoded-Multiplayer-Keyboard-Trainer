@@ -26,11 +26,21 @@ router.get(
   })
 );
 
-// GET /api/results/summary — aggregate stats and unlocked achievements
+// GET /api/results/summary — aggregate stats, achievements, quests and buffs
 router.get(
   '/summary',
   asyncHandler(async (req, res) => {
     res.json(await progressService.getSummary(req.user.userId));
+  })
+);
+
+// GET /api/results/account — full account page payload:
+// lifetime stats, recent sessions, achievements, quests and permanent buffs
+router.get(
+  '/account',
+  asyncHandler(async (req, res) => {
+    const account = await progressService.getAccount(req.user.userId, { recentLimit: 10 });
+    res.json({ alias: req.user.alias, ...account });
   })
 );
 
@@ -40,8 +50,19 @@ router.post(
   validateBody(resultSchema),
   asyncHandler(async (req, res) => {
     const attempt = { ...req.body, userId: req.user.userId };
-    const { result, unlocked, achievements, stats } = await progressService.recordAttempt(attempt);
-    res.json({ ok: true, stored: true, resultId: String(result._id), unlocked, achievements, stats });
+    const { result, unlocked, achievements, stats, quests, newlyCompletedQuests, buffs } =
+      await progressService.recordAttempt(attempt);
+    res.json({
+      ok: true,
+      stored: true,
+      resultId: String(result._id),
+      unlocked,
+      achievements,
+      stats,
+      quests,
+      newlyCompletedQuests,
+      buffs
+    });
   })
 );
 

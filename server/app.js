@@ -14,6 +14,8 @@ const { verifyUserToken } = require('./middleware/auth');
 const { requestLogger } = require('./middleware/requestLogger');
 const { errorHandler, notFoundHandler } = require('./middleware/errors');
 const { parseTypeEvent } = require('./validation/socket');
+const { progressService } = require('./services/progressService');
+const { getVersionInfo, versionString } = require('./version');
 
 const textsRouter = require('./routes/texts');
 const usersRouter = require('./routes/users');
@@ -73,9 +75,21 @@ function createServer(options = {}) {
     next();
   });
 
+  // Every response is stamped with the running app version.
+  const versionInfo = getVersionInfo();
+  app.use((req, res, next) => {
+    res.setHeader('X-App-Version', versionInfo.version);
+    next();
+  });
+
   // Request logging + requestId (must run before body parsing so bad JSON is logged too)
   app.use(requestLogger);
   app.use(express.json());
+
+  // Public version endpoint (used by UI and deployment checks).
+  app.get('/api/version', (req, res) => {
+    res.json(getVersionInfo());
+  });
 
   // Static interfaces
   app.use('/admin', express.static(path.join(__dirname, '..', 'admin')));
@@ -118,27 +132,47 @@ function createServer(options = {}) {
     // Late joiners get the current session state immediately
     socket.emit('round:state', roundManager.current());
 
+    // Serialize async type handling per socket so account-buff lookups can't
+    // reorder typing batches from the same student.
+    let typeChain = Promise.resolve();
+    let cachedAccountMods = {};
+    let accountModsAt = 0;
     socket.on('type', (payload) => {
-      const parsed = parseTypeEvent(payload);
-      if (!parsed.success) {
-        logger.debug('socket type event rejected', {
-          socketId: socket.id,
-          issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'payload'}: ${i.message}`)
+      typeChain = typeChain.then(async () => {
+        const parsed = parseTypeEvent(payload);
+        if (!parsed.success) {
+          logger.debug('socket type event rejected', {
+            socketId: socket.id,
+            issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'payload'}: ${i.message}`)
+          });
+          return;
+        }
+        const user = socket.data.user;
+        if (!user) {
+          logger.debug('socket type event without user token', { socketId: socket.id });
+          return;
+        }
+        // Identity comes from the verified token; userId/alias from the payload are ignored.
+        // Quest buffs change rarely; cache them briefly instead of querying on every batch.
+        if (Date.now() - accountModsAt > 3000) {
+          try {
+            cachedAccountMods = await progressService.getBattleBuffs(user.userId);
+            accountModsAt = Date.now();
+          } catch (err) {
+            logger.warn('failed to load account buffs', { err, userId: user.userId });
+          }
+        }
+        roundManager.addTyping({
+          userId: user.userId,
+          alias: user.alias,
+          chars: parsed.data.chars,
+          cpm: parsed.data.cpm,
+          accuracy: parsed.data.accuracy,
+          streak: parsed.data.streak,
+          accountMods: cachedAccountMods
         });
-        return;
-      }
-      const user = socket.data.user;
-      if (!user) {
-        logger.debug('socket type event without user token', { socketId: socket.id });
-        return;
-      }
-      // Identity comes from the verified token; userId/alias from the payload are ignored.
-      roundManager.addTyping({
-        userId: user.userId,
-        alias: user.alias,
-        chars: parsed.data.chars,
-        cpm: parsed.data.cpm,
-        accuracy: parsed.data.accuracy
+      }).catch((err) => {
+        logger.error('socket type handler failed', { err, socketId: socket.id });
       });
     });
   });
@@ -171,6 +205,7 @@ function createServer(options = {}) {
       const banner = [
         '--------------------------------------------',
         '  Keyboard Trainer server running',
+        `  Version: ${versionString()}`,
         `  Local:   http://localhost:${actualPort}/user`,
         `  Network: http://${lanIp}:${actualPort}/user`,
         `  Admin:   http://${lanIp}:${actualPort}/admin`,
@@ -179,6 +214,12 @@ function createServer(options = {}) {
       ].join('\n');
       process.stdout.write(`${banner}\n`);
     }
+    logger.info('server started', {
+      version: versionInfo.version,
+      commit: versionInfo.commit,
+      port: actualPort,
+      host
+    });
 
     return server.address();
   }
