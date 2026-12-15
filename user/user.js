@@ -423,7 +423,6 @@
       span.textContent = ch;
       box.appendChild(span);
     });
-    box.innerHTML = box.innerHTML; // reparse
     renderKeyboard(text.lang);
     updateCursor();
     updateStats();

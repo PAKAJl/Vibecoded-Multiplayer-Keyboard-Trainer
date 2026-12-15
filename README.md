@@ -105,6 +105,16 @@ docker compose down           # остановка
 
 Обычный перезапуск сервера тексты не меняет, поэтому правки из админки сохраняются.
 
+## Тесты и линтер
+
+```bash
+npm test        # unit- и интеграционные тесты (node --test, MongoDB не нужна)
+npm run lint    # ESLint
+npm run test:watch  # тесты в watch-режиме
+```
+
+Тесты лежат в `test/unit` и `test/integration`, общий помощник для поднятия тестового сервера — `test-utils/server.js`. Тестовый сервер использует in-memory-режим (без `DB_URI`), поэтому MongoDB для прогона не требуется. GitHub Actions (`.github/workflows/ci.yml`) запускает линтер и тесты на каждый push и pull request.
+
 ## Структура
 
 ```
