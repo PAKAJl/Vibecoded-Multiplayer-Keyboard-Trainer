@@ -156,3 +156,38 @@ export function buildKeyIndex(lang) {
   index[' '] = { id: 'Space', shift: false };
   return index;
 }
+
+function getKeyByCode(lang, code) {
+  for (const row of getLayoutRows(lang)) {
+    for (const key of row) {
+      if (key.id === code) return key;
+    }
+  }
+  return null;
+}
+
+function keyChars(key) {
+  return [key.base, key.shift].filter((c) => typeof c === 'string' && c.length > 0);
+}
+
+// Heuristic for the wrong keyboard layout: the typed character belongs to the
+// other layout (ru <-> en) on the same physical key as the expected character.
+export function detectLayoutMismatch({ code, key, expected, textLang } = {}) {
+  const no = { mismatch: false, expectedLang: null };
+  if (!code || typeof key !== 'string' || key.length === 0) return no;
+  if (typeof expected !== 'string' || expected.length === 0) return no;
+
+  const targetLang = textLang === 'en' ? 'en' : 'ru';
+  const otherLang = targetLang === 'en' ? 'ru' : 'en';
+  const targetKey = getKeyByCode(targetLang, code);
+  const otherKey = getKeyByCode(otherLang, code);
+  if (!targetKey || !otherKey) return no;
+
+  const targetChars = keyChars(targetKey);
+  const otherChars = keyChars(otherKey);
+  if (key === expected) return no;
+  if (!targetChars.includes(expected)) return no;
+  if (!otherChars.includes(key)) return no;
+
+  return { mismatch: true, expectedLang: targetLang };
+}

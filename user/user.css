@@ -225,6 +225,18 @@
   font-size: 13px;
 }
 
+.layout-hint {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(253, 203, 110, 0.55);
+  background: rgba(253, 203, 110, 0.12);
+  color: var(--warn);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+
 .focus-hint {
   position: absolute;
   inset: 0;

@@ -9,7 +9,19 @@ export const DICTS = {
     'common.error': 'Ошибка',
     'admin.deleteText.title': 'Удаление текста',
     'admin.deleteText.message': 'Удалить текст «{title}»?',
-    'admin.deleteText.confirm': 'Удалить'
+    'admin.deleteText.confirm': 'Удалить',
+    'trainer.layoutHint.toRu':
+      'Похоже, включена английская раскладка. Переключите на русскую: Alt+Shift или Win+Space',
+    'trainer.layoutHint.toEn':
+      'Похоже, включена русская раскладка. Переключите на английскую: Alt+Shift или Win+Space',
+    'trainer.finish.title': 'Завершить попытку?',
+    'trainer.finish.message': 'Результат будет записан в статистику. Можно продолжить печатать с того же места.',
+    'trainer.finish.confirm': 'Завершить',
+    'trainer.finish.cancel': 'Продолжить печатать',
+    'trainer.leave.title': 'Выйти к выбору текста?',
+    'trainer.leave.message': 'Текущая попытка не попадёт в результаты.',
+    'trainer.leave.confirm': 'Выйти',
+    'trainer.leave.cancel': 'Продолжить печатать'
   },
   en: {
     'common.ok': 'OK',
@@ -18,7 +30,19 @@ export const DICTS = {
     'common.error': 'Error',
     'admin.deleteText.title': 'Delete text',
     'admin.deleteText.message': 'Delete the text “{title}”?',
-    'admin.deleteText.confirm': 'Delete'
+    'admin.deleteText.confirm': 'Delete',
+    'trainer.layoutHint.toRu':
+      'Looks like the English layout is on. Switch to Russian: Alt+Shift or Win+Space',
+    'trainer.layoutHint.toEn':
+      'Looks like the Russian layout is on. Switch to English: Alt+Shift or Win+Space',
+    'trainer.finish.title': 'Finish this attempt?',
+    'trainer.finish.message': 'The result will be saved. You can also keep typing from the same place.',
+    'trainer.finish.confirm': 'Finish',
+    'trainer.finish.cancel': 'Keep typing',
+    'trainer.leave.title': 'Leave to text selection?',
+    'trainer.leave.message': 'The current attempt will not be saved to results.',
+    'trainer.leave.confirm': 'Leave',
+    'trainer.leave.cancel': 'Keep typing'
   }
 };
 

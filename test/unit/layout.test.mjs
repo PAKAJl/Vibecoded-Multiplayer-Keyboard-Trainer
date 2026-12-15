@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   KEYBOARD_LAYOUTS,
   getLayoutRows,
-  buildKeyIndex
+  buildKeyIndex,
+  detectLayoutMismatch
 } from '../../public/lib/layout.mjs';
 
 const RU_LETTERS = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя';
@@ -85,4 +86,103 @@ test('digits, space and newline are mapped in both layouts', () => {
 
 test('an unknown language falls back to the English layout', () => {
   assert.deepEqual(buildKeyIndex('xx'), buildKeyIndex('en'));
+});
+
+// ---------------- detectLayoutMismatch ----------------
+
+test('detectLayoutMismatch detects English layout while typing Russian text', () => {
+  const result = detectLayoutMismatch({ code: 'KeyF', key: 'f', expected: 'а', textLang: 'ru' });
+  assert.deepEqual(result, { mismatch: true, expectedLang: 'ru' });
+
+  // uppercase and other rows
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyF', key: 'F', expected: 'А', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyQ', key: 'q', expected: 'й', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Backquote', key: '`', expected: 'ё', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+});
+
+test('detectLayoutMismatch detects Russian layout while typing English text', () => {
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyF', key: 'а', expected: 'f', textLang: 'en' }),
+    { mismatch: true, expectedLang: 'en' }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyA', key: 'ф', expected: 'a', textLang: 'en' }),
+    { mismatch: true, expectedLang: 'en' }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyQ', key: 'й', expected: 'q', textLang: 'en' }),
+    { mismatch: true, expectedLang: 'en' }
+  );
+});
+
+test('detectLayoutMismatch handles punctuation that differs between layouts', () => {
+  // ru: Shift+Slash is "," while en layout gives "/" on the same key
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Slash', key: '/', expected: ',', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+  // en: Slash is "/" while ru layout gives "." on the same key
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Slash', key: '.', expected: '/', textLang: 'en' }),
+    { mismatch: true, expectedLang: 'en' }
+  );
+  // ru: Period is "ю", en layout gives "." on the same key
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Period', key: '.', expected: 'ю', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+  // ru: Shift+Period is "Ю", en: Shift+Period is ">"
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Period', key: '>', expected: 'Ю', textLang: 'ru' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
+});
+
+test('detectLayoutMismatch ignores digits, looks-alikes and random wrong keys', () => {
+  // Digits are on the same keys in both layouts
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Digit1', key: '2', expected: '1', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+  // A wrong character from the correct layout is just a typo
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyQ', key: 'q', expected: 'а', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+  // Typing the expected character is never a mismatch
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyF', key: 'а', expected: 'а', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+  // Space/Enter have no layout-specific characters
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'Space', key: ' ', expected: 'а', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+});
+
+test('detectLayoutMismatch tolerates missing or unknown input', () => {
+  assert.deepEqual(detectLayoutMismatch(), { mismatch: false, expectedLang: null });
+  assert.deepEqual(detectLayoutMismatch({}), { mismatch: false, expectedLang: null });
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyF', key: '', expected: 'а', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'UnknownKey', key: 'f', expected: 'а', textLang: 'ru' }),
+    { mismatch: false, expectedLang: null }
+  );
+  assert.deepEqual(
+    detectLayoutMismatch({ code: 'KeyF', key: 'f', expected: 'а' }),
+    { mismatch: true, expectedLang: 'ru' }
+  );
 });

@@ -1,15 +1,22 @@
-// Student trainer: typing state, live stats, round reporting and result screen.
+// Student trainer: typing state, live stats, pause, round reporting and result screen.
 import { formatDuration } from '../public/lib/utils.mjs';
+import { ActiveClock, computeCpm, computeAccuracy } from '../public/lib/metrics.mjs';
+import { detectLayoutMismatch } from '../public/lib/layout.mjs';
+import { t } from '../public/lib/i18n.mjs';
+import { confirmDialog } from '../public/ui.js';
 import { createKeyboard } from './keyboard.js';
 
 const FLUSH_MS = 180;
+const LIVE_STATS_MS = 250;
+const LAYOUT_HINT_MS = 3000;
 
-export function createTrainer({ socket, api, getUser, showScreen, achievements }) {
+export function createTrainer({ socket, api, getUser, showScreen, achievements, onExit }) {
   const $ = (id) => document.getElementById(id);
 
   const targetBox = $('target-text');
   const progressFill = $('progress-fill');
   const focusHint = $('focus-hint');
+  const layoutHint = $('layout-hint');
   const statCpm = $('stat-cpm');
   const statAccuracy = $('stat-accuracy');
   const statErrors = $('stat-errors');
@@ -28,11 +35,16 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
   let correctTotal = 0; // total correct keystrokes
   const counted = new Set(); // indices already counted (no re-earn after backspace)
   let errors = 0;
-  let startedAt = null;
   let finished = false;
   let combo = 0; // consecutive correct keystrokes
   let pendingChars = 0; // correct chars not yet reported to the round
   let lastFlush = 0;
+  let confirmOpen = false; // a confirm dialog is open; typing is blocked
+  let statsTimer = null;
+  let layoutHintTimer = null;
+
+  // Counts only active typing time; pauses are excluded from CPM and duration.
+  const clock = new ActiveClock();
 
   // ================= Combo badge =================
   function renderCombo(anim) {
@@ -59,6 +71,26 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     }
   });
 
+  // ================= Layout mismatch hint =================
+  function hideLayoutHint() {
+    if (layoutHintTimer) {
+      clearTimeout(layoutHintTimer);
+      layoutHintTimer = null;
+    }
+    layoutHint.classList.add('hidden');
+  }
+
+  function showLayoutHint(expectedLang) {
+    layoutHint.textContent =
+      expectedLang === 'en' ? t('trainer.layoutHint.toEn') : t('trainer.layoutHint.toRu');
+    layoutHint.classList.remove('hidden');
+    if (layoutHintTimer) clearTimeout(layoutHintTimer);
+    layoutHintTimer = setTimeout(() => {
+      layoutHintTimer = null;
+      layoutHint.classList.add('hidden');
+    }, LAYOUT_HINT_MS);
+  }
+
   // ================= Rendering helpers =================
   function charEl(i) {
     return targetBox.querySelector(`.char[data-i="${i}"]`);
@@ -82,24 +114,64 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     progressFill.style.width = `${pct}%`;
   }
 
-  function elapsedSec() {
-    if (!startedAt) return 0;
-    return Math.max((Date.now() - startedAt) / 1000, 0.5);
+  function currentCpm() {
+    return clock.isStarted ? computeCpm(correctTotal, clock.elapsedMs()) : 0;
   }
 
-  function computeCpm() {
-    return Math.round(correctTotal / (elapsedSec() / 60));
-  }
-
-  function computeAccuracy() {
-    const total = correctTotal + errors;
-    return total ? Math.round((correctTotal / total) * 100) : 100;
+  function currentAccuracy() {
+    return computeAccuracy(correctTotal, errors);
   }
 
   function updateStats() {
-    statCpm.textContent = startedAt ? computeCpm() : 0;
-    statAccuracy.textContent = `${computeAccuracy()}%`;
+    statCpm.textContent = currentCpm();
+    statAccuracy.textContent = `${currentAccuracy()}%`;
     statErrors.textContent = errors;
+  }
+
+  // ================= Live stats + pause =================
+  function startStatsTimer() {
+    stopStatsTimer();
+    statsTimer = setInterval(() => {
+      // While paused / modal open / finished the numbers stay frozen.
+      if (finished || confirmOpen || !clock.isRunning) return;
+      updateStats();
+    }, LIVE_STATS_MS);
+  }
+
+  function stopStatsTimer() {
+    if (statsTimer) {
+      clearInterval(statsTimer);
+      statsTimer = null;
+    }
+  }
+
+  function showPauseOverlay() {
+    focusHint.classList.remove('hidden');
+  }
+
+  function hidePauseOverlay() {
+    focusHint.classList.add('hidden');
+  }
+
+  // Pauses the clock when the window loses focus or the tab is hidden.
+  function pauseByBlur() {
+    if (trainerScreen.classList.contains('hidden')) return;
+    if (finished || confirmOpen) return;
+    if (!clock.isRunning) return;
+    clock.pause();
+    showPauseOverlay();
+  }
+
+  function resumeFromPause() {
+    if (finished || confirmOpen) {
+      hidePauseOverlay();
+      return;
+    }
+    if (clock.isPaused) {
+      clock.resume();
+      updateStats();
+    }
+    hidePauseOverlay();
   }
 
   // ================= Round reporting (batched) =================
@@ -113,8 +185,8 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
       userId: user.userId,
       alias: user.alias,
       chars: pendingChars,
-      cpm: computeCpm(),
-      accuracy: computeAccuracy()
+      cpm: currentCpm(),
+      accuracy: currentAccuracy()
     });
     pendingChars = 0;
   }
@@ -122,13 +194,76 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
   // safety net: deliver accumulated chars even if typing paused
   setInterval(() => flushRoundBatch(), FLUSH_MS);
 
+  // ================= Confirm helper =================
+  // Pauses the clock while the dialog is open; resumes it on cancel.
+  async function withConfirm({ title, message, confirmText, cancelText, danger = true }) {
+    if (confirmOpen) return false;
+    confirmOpen = true;
+    const wasRunning = clock.isRunning;
+    if (wasRunning) clock.pause();
+
+    let ok = false;
+    try {
+      ok = await confirmDialog({ title, message, confirmText, cancelText, danger });
+    } finally {
+      confirmOpen = false;
+      if (!ok && wasRunning && !finished) {
+        clock.resume();
+        updateStats();
+      }
+      // Keep the focus off buttons so Enter/Space keep typing instead of re-clicking.
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+    }
+    return ok;
+  }
+
+  async function requestFinish() {
+    if (finished || confirmOpen) return;
+    const ok = await withConfirm({
+      title: t('trainer.finish.title'),
+      message: t('trainer.finish.message'),
+      confirmText: t('trainer.finish.confirm'),
+      cancelText: t('trainer.finish.cancel'),
+      danger: true
+    });
+    if (ok) finish();
+  }
+
+  async function requestLeave() {
+    if (finished || confirmOpen) return;
+    if (!clock.isStarted) {
+      // Nothing typed yet — no need to ask.
+      leave();
+      onExit();
+      return;
+    }
+    const ok = await withConfirm({
+      title: t('trainer.leave.title'),
+      message: t('trainer.leave.message'),
+      confirmText: t('trainer.leave.confirm'),
+      cancelText: t('trainer.leave.cancel'),
+      danger: true
+    });
+    if (ok) {
+      leave();
+      onExit();
+    }
+  }
+
   // ================= Input =================
   function onKey(e) {
     if (trainerScreen.classList.contains('hidden')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (confirmOpen) return; // dialog handles its own keyboard
+    if (clock.isPaused) {
+      if (e.key === ' ' || e.key.length === 1) e.preventDefault();
+      return; // paused by blur/tab switch — click the overlay to resume
+    }
 
     if (e.key === 'Escape') {
-      finish();
+      requestFinish();
       return;
     }
     if (e.key === 'Backspace') {
@@ -162,11 +297,19 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
         el.classList.add('bad');
         setTimeout(() => el.classList.remove('bad'), 180);
       }
+      const mismatch = detectLayoutMismatch({
+        code: e.code,
+        key: typed,
+        expected,
+        textLang: currentText ? currentText.lang : undefined
+      });
+      if (mismatch.mismatch) showLayoutHint(mismatch.expectedLang);
       updateStats();
       return;
     }
 
-    if (startedAt === null) startedAt = Date.now();
+    if (!clock.isStarted) clock.start();
+    hideLayoutHint();
     const el = charEl(index);
     if (el) {
       el.classList.remove('bad');
@@ -180,8 +323,8 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     }
     combo += 1;
     renderCombo('pop');
-    index += 1;
     achievements.onCorrectChar(correctTotal, combo);
+    index += 1;
 
     updateCursor();
     updateProgress();
@@ -198,12 +341,14 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     correctTotal = 0;
     counted.clear();
     errors = 0;
-    startedAt = null;
     finished = false;
     pendingChars = 0;
     combo = 0;
+    confirmOpen = false;
+    clock.reset();
     renderCombo();
     achievements.reset();
+    hideLayoutHint();
 
     // render target as spans
     targetBox.innerHTML = '';
@@ -218,10 +363,11 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     updateCursor();
     updateStats();
     progressFill.style.width = '0%';
-    focusHint.classList.add('hidden');
+    hidePauseOverlay();
 
     showScreen('trainer');
     document.addEventListener('keydown', onKey);
+    startStatsTimer();
   }
 
   function finish() {
@@ -234,10 +380,14 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     renderCombo();
     flushRoundBatch(true);
     document.removeEventListener('keydown', onKey);
+    stopStatsTimer();
+    hideLayoutHint();
+    clock.pause();
+    hidePauseOverlay();
 
-    const cpm = startedAt ? computeCpm() : 0;
-    const accuracy = computeAccuracy();
-    const duration = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0;
+    const cpm = currentCpm();
+    const accuracy = currentAccuracy();
+    const duration = clock.isStarted ? Math.round(clock.elapsedMs() / 1000) : 0;
 
     const user = getUser();
     if (user && currentText) {
@@ -263,22 +413,27 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements }
     showScreen('result');
   }
 
-  // Leaves the trainer without finishing the attempt (back button).
+  // Leaves the trainer without finishing the attempt.
   function leave() {
     finished = true;
     flushRoundBatch(true);
     document.removeEventListener('keydown', onKey);
+    stopStatsTimer();
+    hideLayoutHint();
+    clock.pause();
+    hidePauseOverlay();
   }
 
   // ================= Global listeners (bound once) =================
-  // lost focus while typing → show resume hint
-  window.addEventListener('blur', () => {
-    if (startedAt && !finished && !trainerScreen.classList.contains('hidden')) {
-      focusHint.classList.remove('hidden');
-    }
+  // Lost focus while typing (window blur / hidden tab) → real pause.
+  window.addEventListener('blur', pauseByBlur);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pauseByBlur();
   });
-  focusHint.addEventListener('click', () => focusHint.classList.add('hidden'));
-  targetBox.addEventListener('click', () => focusHint.classList.add('hidden'));
+  focusHint.addEventListener('click', resumeFromPause);
+  targetBox.addEventListener('click', () => {
+    if (!clock.isPaused) hidePauseOverlay();
+  });
 
-  return { start, finish, leave };
+  return { start, finish, leave, requestFinish, requestLeave };
 }

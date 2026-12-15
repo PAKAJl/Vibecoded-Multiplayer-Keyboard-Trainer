@@ -192,7 +192,11 @@ import { createTrainer } from './trainer.js';
     api,
     getUser: () => user,
     showScreen: show,
-    achievements
+    achievements,
+    onExit: () => {
+      currentText = null;
+      enterTexts();
+    }
   });
 
   function startTrainer(text) {
@@ -200,16 +204,13 @@ import { createTrainer } from './trainer.js';
     trainer.start(text);
   }
 
-  $('stop-btn').addEventListener('click', () => trainer.finish());
+  $('stop-btn').addEventListener('click', () => trainer.requestFinish());
   $('again-btn').addEventListener('click', () => startTrainer(currentText));
   $('to-texts-btn').addEventListener('click', () => {
     currentText = null;
     enterTexts();
   });
-  $('back-btn').addEventListener('click', () => {
-    trainer.leave();
-    enterTexts();
-  });
+  $('back-btn').addEventListener('click', () => trainer.requestLeave());
 
   // ================= Round state =================
   function renderRoundBar(state) {
