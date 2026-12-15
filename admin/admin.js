@@ -65,11 +65,16 @@ import { createParticipantsTable } from './participantsTable.js';
   $('settings-back-btn').addEventListener('click', enterDashboard);
 
   // ================= Settings =================
+  // The dashboard can be projected to students, so individual statistics are
+  // hidden by default: only the total counter and aggregate cards are shown.
   const INDIVIDUAL_KEY = 'kt_show_individual';
-  const participantsTable = createParticipantsTable($('participants-body'));
+  const participantsTable = createParticipantsTable({
+    tbody: $('participants-body'),
+    table: $('participants-table')
+  });
 
   function showIndividual() {
-    return store.get(INDIVIDUAL_KEY, true) !== false;
+    return store.get(INDIVIDUAL_KEY, false) === true;
   }
 
   function enterSettings() {
@@ -78,10 +83,14 @@ import { createParticipantsTable } from './participantsTable.js';
   }
 
   function applyIndividualVisibility() {
-    $('show-individual').checked = showIndividual();
-    $('participants-card').classList.toggle('hidden', !showIndividual());
-    if (!showIndividual()) {
+    const visible = showIndividual();
+    $('show-individual').checked = visible;
+    $('participants-card').classList.toggle('hidden', !visible);
+    if (!visible) {
+      // No individual statistics on the student-facing screen: hide the table,
+      // its rows and any floating pseudonym popups.
       participantsTable.clear();
+      $('popup-layer').replaceChildren();
     }
   }
 
@@ -389,9 +398,10 @@ import { createParticipantsTable } from './participantsTable.js';
   });
   socket.on('round:state', (state) => renderRound(state));
 
-  // Kahoot-style floating pseudonyms
+  // Kahoot-style floating pseudonyms (only when individual statistics are enabled)
   socket.on('popup', ({ alias, chars }) => {
     if (screens.dashboard.classList.contains('hidden')) return;
+    if (!showIndividual()) return; // never leak names/contributions to a projected screen
     const layer = $('popup-layer');
     while (layer.children.length >= MAX_POPUPS) {
       layer.removeChild(layer.firstChild);

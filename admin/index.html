@@ -53,15 +53,25 @@
 
         <div id="participants-card" class="card table-card">
           <h3>Участники (в реальном времени)</h3>
-          <table class="live-table">
+          <table class="live-table" id="participants-table">
             <thead>
               <tr>
-                <th>#</th>
-                <th>Псевдоним</th>
-                <th>Символы</th>
-                <th>Вклад</th>
-                <th>симв/мин</th>
-                <th>Точность</th>
+                <th scope="col">#</th>
+                <th scope="col" data-sort="alias" aria-sort="none">
+                  <button type="button" class="sort-btn">Псевдоним<span class="sort-indicator" aria-hidden="true"></span></button>
+                </th>
+                <th scope="col" data-sort="chars" aria-sort="descending">
+                  <button type="button" class="sort-btn">Символы<span class="sort-indicator" aria-hidden="true">▼</span></button>
+                </th>
+                <th scope="col" data-sort="share" aria-sort="none">
+                  <button type="button" class="sort-btn">Вклад<span class="sort-indicator" aria-hidden="true"></span></button>
+                </th>
+                <th scope="col" data-sort="cpm" aria-sort="none">
+                  <button type="button" class="sort-btn">симв/мин<span class="sort-indicator" aria-hidden="true"></span></button>
+                </th>
+                <th scope="col" data-sort="accuracy" aria-sort="none">
+                  <button type="button" class="sort-btn">Точность<span class="sort-indicator" aria-hidden="true"></span></button>
+                </th>
               </tr>
             </thead>
             <tbody id="participants-body">
@@ -148,8 +158,8 @@
       <div class="card settings-card">
         <label class="switch-row">
           <span class="switch-text">
-            <b>Показывать таблицу участников</b>
-            <small class="muted">Индивидуальная статистика учеников (псевдонимы, скорость, вклад, точность) на дашборде.</small>
+            <b>Показывать статистику учеников</b>
+            <small class="muted">Таблица участников и всплывающие псевдонимы на дашборде. Когда выключено, на экране остаются только общие счётчики — окно можно показывать ученикам.</small>
           </span>
           <input id="show-individual" type="checkbox" class="switch" />
         </label>
