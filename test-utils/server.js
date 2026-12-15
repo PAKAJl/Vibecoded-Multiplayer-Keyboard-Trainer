@@ -3,6 +3,8 @@
 
 process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'test-admin-password';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+// Keep test output quiet: silence logs unless a test overrides LOG_LEVEL.
+process.env.LOG_LEVEL = process.env.LOG_LEVEL || 'silent';
 
 const { createServer } = require('../server/app');
 

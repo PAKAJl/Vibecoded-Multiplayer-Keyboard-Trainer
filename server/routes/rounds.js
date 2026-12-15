@@ -1,5 +1,7 @@
 const express = require('express');
 const { verifyAdmin } = require('../middleware/auth');
+const { AppError, asyncHandler } = require('../middleware/errors');
+const { validateBody, roundFinishSchema } = require('../validation/http');
 const roundService = require('../services/roundService');
 
 // roundManager is injected from app.js
@@ -12,23 +14,19 @@ function createRoundsRouter(roundManager) {
   });
 
   // POST /api/rounds/finish { label } — finish + autosave snapshot (admin)
-  router.post('/finish', verifyAdmin, async (req, res) => {
-    const label = String(req.body.label || '').trim();
-    if (!label) {
-      return res.status(400).json({ error: 'label (session name) is required' });
-    }
-    const snapshot = roundManager.finish(label);
-    if (!snapshot) {
-      return res.status(400).json({ error: 'No active session to finish' });
-    }
-    try {
+  router.post(
+    '/finish',
+    verifyAdmin,
+    validateBody(roundFinishSchema),
+    asyncHandler(async (req, res) => {
+      const snapshot = roundManager.finish(req.body.label);
+      if (!snapshot) {
+        throw new AppError(400, 'no_active_round', 'No active session to finish');
+      }
       const saved = await roundService.saveRound(snapshot);
       res.json({ ok: true, saved });
-    } catch (err) {
-      console.error('[rounds] save failed:', err.message);
-      res.status(500).json({ error: 'Failed to save session' });
-    }
-  });
+    })
+  );
 
   // GET /api/rounds/current — current session state
   router.get('/current', (req, res) => {
@@ -36,14 +34,13 @@ function createRoundsRouter(roundManager) {
   });
 
   // GET /api/rounds/archive — list of saved sessions, newest first (admin)
-  router.get('/archive', verifyAdmin, async (req, res) => {
-    try {
+  router.get(
+    '/archive',
+    verifyAdmin,
+    asyncHandler(async (req, res) => {
       res.json(await roundService.listArchive());
-    } catch (err) {
-      console.error('[rounds] archive failed:', err.message);
-      res.status(500).json({ error: 'Failed to load archive' });
-    }
-  });
+    })
+  );
 
   return router;
 }

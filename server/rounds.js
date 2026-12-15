@@ -1,4 +1,5 @@
 const { nanoid } = require('nanoid');
+const { logger } = require('./lib/logger');
 
 const TICK_INTERVAL_MS = 1000;
 
@@ -28,7 +29,7 @@ class RoundManager {
     };
     this.io.emit('round:started', { id: this.round.id, startedAt: this.round.startedAt });
     this._startTicking();
-    console.log(`[round] started ${this.round.id}`);
+    logger.info('round started', { roundId: this.round.id });
     return this.current();
   }
 
@@ -82,7 +83,12 @@ class RoundManager {
     this.round.status = 'finished';
     this._stopTicking();
     this.io.emit('round:finished', { id: state.id, label });
-    console.log(`[round] finished ${state.id} (${label}): ${state.totalChars} chars`);
+    logger.info('round finished', {
+      roundId: state.id,
+      label,
+      totalChars: state.totalChars,
+      participantsCount: state.participants.length
+    });
 
     const active = state.participants
       .filter((p) => p.chars > 0)
