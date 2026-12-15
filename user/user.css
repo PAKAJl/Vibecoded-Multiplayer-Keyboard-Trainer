@@ -225,6 +225,11 @@
   font-size: 13px;
 }
 
+.progress-summary {
+  margin: -6px 0 16px;
+  font-size: 14px;
+}
+
 .layout-hint {
   margin-bottom: 12px;
   padding: 10px 14px;

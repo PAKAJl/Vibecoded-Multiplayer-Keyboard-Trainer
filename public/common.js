@@ -18,11 +18,14 @@ export const store = {
   }
 };
 
+// `options.token` overrides the default admin token from localStorage (used by
+// student requests with a student JWT). Extra options go to fetch as before.
 export async function api(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  const token = store.get('kt_admin_token');
+  const { token: explicitToken, headers: extraHeaders, ...fetchOptions } = options;
+  const headers = { 'Content-Type': 'application/json', ...(extraHeaders || {}) };
+  const token = explicitToken || store.get('kt_admin_token');
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { ...fetchOptions, headers });
   let data = null;
   try {
     data = await res.json();

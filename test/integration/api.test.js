@@ -170,16 +170,32 @@ test('round lifecycle: start is idempotent, finish requires a label and archives
   assert.equal(finishAgain.status, 400);
 });
 
-test('socket type events update the active round and are exposed by /api/rounds/current', async () => {
+test('socket type events update the active round and use the identity from the student token', async () => {
   const started = await api(srv.baseUrl, '/api/rounds/start', { method: 'POST', token: adminToken });
   assert.equal(started.status, 200);
 
-  const socket = ioClient(srv.baseUrl, { transports: ['websocket'], forceNew: true });
+  const alias = uniqueAlias('SocketAnn');
+  const login = await api(srv.baseUrl, '/api/users/login', {
+    method: 'POST',
+    body: { alias, code: 'socket-code' }
+  });
+  assert.equal(login.status, 200);
+  assert.equal(typeof login.data.token, 'string');
+
+  const socket = ioClient(srv.baseUrl, {
+    transports: ['websocket'],
+    forceNew: true,
+    auth: { token: login.data.token }
+  });
+  const anonymous = ioClient(srv.baseUrl, { transports: ['websocket'], forceNew: true });
   try {
     await waitForSocket(socket);
+    await waitForSocket(anonymous);
+
+    // Payload tries to spoof another userId and alias; the server must ignore it.
     socket.emit('type', {
-      userId: 'socket-user-1',
-      alias: 'Socket Ann',
+      userId: 'spoofed-user-id',
+      alias: 'Spoofed Alias',
       chars: 7,
       cpm: 123.6,
       accuracy: 98.2
@@ -188,7 +204,16 @@ test('socket type events update the active round and are exposed by /api/rounds/
     // Invalid payloads must not affect the round
     socket.emit('type', null);
     socket.emit('type', { userId: '', alias: 'Ghost', chars: 5 });
-    socket.emit('type', { userId: 'socket-user-1', alias: 'Socket Ann', chars: -10 });
+    socket.emit('type', { userId: 'spoofed-user-id', alias: 'Spoofed Alias', chars: -10 });
+
+    // A socket without a token must be ignored even with a valid payload
+    anonymous.emit('type', {
+      userId: 'anonymous-user',
+      alias: 'Anonymous',
+      chars: 50,
+      cpm: 100,
+      accuracy: 100
+    });
 
     let state;
     for (let i = 0; i < 40; i += 1) {
@@ -197,16 +222,20 @@ test('socket type events update the active round and are exposed by /api/rounds/
       if (state.totalChars === 7) break;
       await sleep(25);
     }
+    await sleep(100);
+    const finalState = (await api(srv.baseUrl, '/api/rounds/current')).data;
 
-    assert.equal(state.active, true);
-    assert.equal(state.totalChars, 7);
-    assert.equal(state.participants.length, 1);
-    assert.equal(state.participants[0].alias, 'Socket Ann');
-    assert.equal(state.participants[0].chars, 7);
-    assert.equal(state.participants[0].cpm, 124);
-    assert.equal(state.participants[0].accuracy, 98);
+    assert.equal(finalState.active, true);
+    assert.equal(finalState.totalChars, 7);
+    assert.equal(finalState.participants.length, 1);
+    assert.equal(finalState.participants[0].userId, login.data.userId);
+    assert.equal(finalState.participants[0].alias, alias);
+    assert.equal(finalState.participants[0].chars, 7);
+    assert.equal(finalState.participants[0].cpm, 124);
+    assert.equal(finalState.participants[0].accuracy, 98);
   } finally {
     socket.disconnect();
+    anonymous.disconnect();
     await finishRound(uniqueAlias('socket-round'));
   }
 });

@@ -10,7 +10,16 @@ const FLUSH_MS = 180;
 const LIVE_STATS_MS = 250;
 const LAYOUT_HINT_MS = 3000;
 
-export function createTrainer({ socket, api, getUser, showScreen, achievements, onExit }) {
+export function createTrainer({
+  socket,
+  api,
+  getUser,
+  showScreen,
+  onExit,
+  onAttemptStart,
+  onAttemptSaved,
+  onUnauthorized
+}) {
   const $ = (id) => document.getElementById(id);
 
   const targetBox = $('target-text');
@@ -37,6 +46,7 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
   let errors = 0;
   let finished = false;
   let combo = 0; // consecutive correct keystrokes
+  let maxCombo = 0; // best combo reached in this attempt (sent to the server)
   let pendingChars = 0; // correct chars not yet reported to the round
   let lastFlush = 0;
   let confirmOpen = false; // a confirm dialog is open; typing is blocked
@@ -322,8 +332,8 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
       flushRoundBatch(); // throttled inside
     }
     combo += 1;
+    if (combo > maxCombo) maxCombo = combo;
     renderCombo('pop');
-    achievements.onCorrectChar(correctTotal, combo);
     index += 1;
 
     updateCursor();
@@ -344,10 +354,11 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
     finished = false;
     pendingChars = 0;
     combo = 0;
+    maxCombo = 0;
     confirmOpen = false;
     clock.reset();
     renderCombo();
-    achievements.reset();
+    if (onAttemptStart) onAttemptStart();
     hideLayoutHint();
 
     // render target as spans
@@ -374,7 +385,7 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
     if (finished) return;
     finished = true;
     const completed = index >= target.length;
-    achievements.onFinish(correctTotal, combo, completed);
+    const finalMaxCombo = maxCombo;
     updateKeyHint(); // clears the key highlight
     combo = 0;
     renderCombo();
@@ -393,6 +404,7 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
     if (user && currentText) {
       api('/api/results', {
         method: 'POST',
+        token: user.token,
         body: JSON.stringify({
           userId: user.userId,
           textId: currentText._id,
@@ -400,16 +412,24 @@ export function createTrainer({ socket, api, getUser, showScreen, achievements, 
           accuracy,
           typedChars: correctTotal,
           errors,
-          duration
+          duration,
+          maxCombo: finalMaxCombo,
+          completed
         })
-      }).catch(() => {}); // best-effort; progress storage is disabled for now
+      })
+        .then((res) => {
+          if (onAttemptSaved) onAttemptSaved(res);
+        })
+        .catch((err) => {
+          // Expired/missing student token: ask to log in again.
+          if (err && err.status === 401 && onUnauthorized) onUnauthorized();
+        });
     }
 
     resultCpm.textContent = cpm;
     resultAccuracy.textContent = `${accuracy}%`;
     resultChars.textContent = correctTotal;
     resultTime.textContent = formatDuration(duration);
-    achievements.renderResult();
     showScreen('result');
   }
 
